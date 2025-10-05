@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="hy">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Taraxagh — Armenian Wordle</title>
+<style>
+  :root{
+    --bg:#f3f6fb; --card:#ffffff; --tile-size:56px; --gap:8px;
+    --green:#6aaa64; --yellow:#c9b458; --gray:#787c7e; --text:#111;
+  }
+  html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue";background:var(--bg);color:var(--text)}
+  .wrap{max-width:460px;margin:18px auto;padding:16px;}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  header .logo{width:72px;height:40px;background:#2f7db3;border-radius:8px;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+  h1{font-size:18px;margin:0}
+  .board{display:grid;gap:var(--gap);background:transparent;padding:8px 4px}
+  .row{display:flex;gap:var(--gap);justify-content:center}
+  .tile{width:var(--tile-size);height:var(--tile-size);display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:#fff;border:2px solid #ddd;font-weight:700;font-size:20px;box-sizing:border-box;text-transform:uppercase}
+  .keyboard{margin-top:14px;display:flex;flex-direction:column;gap:8px;align-items:center}
+  .keys{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+  button.key{min-width:38px;height:46px;border-radius:6px;border:0;background:#e8eef6;padding:0 8px;font-weight:700}
+  .controls{display:flex;gap:8px;justify-content:center;margin-top:10px}
+  .btn{padding:8px 12px;border-radius:8px;border:0;background:#2f7db3;color:#fff;font-weight:700}
+  .muted{color:#666;font-size:13px;text-align:center;margin-top:10px}
+  @media(max-width:420px){:root{--tile-size:44px}}
+</style>
+</head>
+<body>
+<div class="wrap" role="application" aria-label="Taraxagh Armenian Word Game">
+  <header>
+    <div class="logo">T</div>
+    <div>
+      <h1>Taraxagh — Armenian Word Game</h1>
+      <div class="muted">Guess the 5-letter word. 6 tries. (Replace wordlist with Armenian words.)</div>
+    </div>
+  </header>
+
+  <div id="board" class="board" aria-live="polite"></div>
+
+  <div class="keyboard" aria-hidden="false">
+    <div class="keys" id="keyboard"></div>
+    <div class="controls">
+      <button class="btn" id="enterBtn">Enter</button>
+      <button class="btn" id="delBtn">Delete</button>
+    </div>
+  </div>
+
+  <div class="muted">Tip: Use your device keyboard or tap keys above.</div>
+</div>
+
+<script>
+/*
+  Taraxagh — Wordle-style mini-game
+  - Keep words array in separate file for production or replace below with Armenian 5-letter words.
+  - To make it a Telegram Web App you can host this file and set the Web App URL in BotFather.
+  - To report results to your bot, use Telegram Web App's `window.Telegram.WebApp.sendData()` or
+    post to your bot backend endpoint from here (requires server token & caution).
+*/
+
+// --- CONFIG ---
+const WORD_LENGTH = 5;
+const MAX_TRIES = 6;
+
+/*
+  Placeholder word list (Latin) — replace these with a curated Armenian list of 5-letter words.
+  IMPORTANT: Armenian words must be provided as single JavaScript strings; ensure proper Unicode normalization (NFC).
+*/
+const words = [
+  "apple","grape","plane","river","light","blunt","crane","sound","stone","train"
+];
+
+// If you want a deterministic daily-word: compute index by date. For now we pick random per session.
+function pickWord(){
+  // daily word example (uncomment to use daily):
+  // const start = new Date(Date.UTC(2025,0,1)); // epoch day (change as you like)
+  // const diff = Math.floor((Date.now()-start)/86400000);
+  // return words[diff % words.length].toLowerCase();
+  return words[Math.floor(Math.random()*words.length)].toLowerCase();
+}
+
+// --- GAME STATE ---
+let answer = pickWord();
+let grid = Array.from({length:MAX_TRIES}, ()=>Array.from({length:WORD_LENGTH},""));
+let row = 0, col = 0;
+let gameOver = false;
+
+// --- BUILD BOARD ---
+const boardEl = document.getElementById("board");
+function renderBoard(){
+  boardEl.innerHTML = "";
+  for(let r=0;r<MAX_TRIES;r++){
+    const rowEl = document.createElement("div");
+    rowEl.className = "row";
+    for(let c=0;c<WORD_LENGTH;c++){
+      const tile = document.createElement("div");
+      tile.className = "tile";
+      tile.dataset.r = r; tile.dataset.c = c;
+      tile.id = `tile-${r}-${c}`;
+      tile.textContent = grid[r][c] || "";
+      rowEl.appendChild(tile);
+    }
+    boardEl.appendChild(rowEl);
+  }
+}
+renderBoard();
+
+// --- KEYBOARD (virtual) ---
+const layout = "քւ ը ւ ր թ յ ս դ ֆ գ հ գ ո ա պ երկոճ ո ի լ ժ զ դ կ չ ատր".split(" ");
+// We'll render a simple QWERTY-like keyboard in Latin as default; user can replace with Armenian keyboard layout.
+const keyboardKeys = "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՂՃՄՅՆՇՈՉՊՑՑՐՍՎՏՐՑՓՔ".split("");
+// Fallback: use Latin letters A-Z if environment doesn't display Armenian keys.
+const displayKeys = keyboardKeys.length ? keyboardKeys : "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+const keyboardEl = document.getElementById("keyboard");
+displayKeys.forEach(k=>{
+  const btn = document.createElement("button");
+  btn.className = "key";
+  btn.textContent = k;
+  btn.dataset.key = k;
+  btn.addEventListener("click", ()=>onKey(k));
+  keyboardEl.appendChild(btn);
+});
+
+// --- Input handlers ---
+document.addEventListener("keydown", (e)=>{
+  if(gameOver) return;
+  if(e.key === "Enter") onEnter();
+  else if(e.key === "Backspace") onDelete();
+  else {
+    // Accept letters only
+    let ch = e.key;
+    if(ch.length === 1){
+      onKey(ch);
+    }
+  }
+});
+
+function onKey(letter){
+  if(gameOver) return;
+  if(col < WORD_LENGTH){
+    grid[row][col] = letter.toLowerCase();
+    col++;
+    updateTiles();
+  }
+}
+function onDelete(){
+  if(gameOver) return;
+  if(col>0){
+    col--;
+    grid[row][col] = "";
+    updateTiles();
+  }
+}
+function onEnter(){
+  if(gameOver) return;
+  if(col !== WORD_LENGTH){
+    flashRow(row);
+    return;
+  }
+  const guess = grid[row].join("").toLowerCase();
+  // Basic validation: check against words list if you want; for Armenian you'll need comprehensive dictionary
+  // For now accept any guess and evaluate.
+  evaluateGuess(guess);
+}
+
+function updateTiles(){
+  for(let c=0;c<WORD_LENGTH;c++){
+    const tile = document.getElementById(`tile-${row}-${c}`);
+    tile.textContent = grid[row][c] ? grid[row][c].toUpperCase() : "";
+  }
+}
+function flashRow(r){
+  const nodes = Array.from(document.querySelectorAll(`#board .row`))[r].childNodes;
+  nodes.forEach(n => {
+    n.animate([{transform:"translateY(-6px)"},{transform:"translateY(0)"}],{duration:140,iterations:1});
+  });
+}
+
+// --- EVALUATION & ANIMATION ---
+function evaluateGuess(guess){
+  // mark array
+  const ansArr = answer.split("");
+  const guessArr = guess.split("");
+  const result = Array(WORD_LENGTH).fill("absent"); // absent, present, correct
+
+  // First pass: correct positions
+  for(let i=0;i<WORD_LENGTH;i++){
+    if(guessArr[i] === ansArr[i]){
+      result[i] = "correct";
+      ansArr[i] = null; // consume
+    }
+  }
+  // Second pass: present but wrong pos
+  for(let i=0;i<WORD_LENGTH;i++){
+    if(result[i] === "correct") continue;
+    const idx = ansArr.indexOf(guessArr[i]);
+    if(idx !== -1){
+      result[i] = "present";
+      ansArr[idx] = null;
+    } else {
+      result[i] = "absent";
+    }
+  }
+
+  // Apply classes and animation
+  for(let c=0;c<WORD_LENGTH;c++){
+    const tile = document.getElementById(`tile-${row}-${c}`);
+    (function(t, res){
+      setTimeout(()=>{
+        t.style.transition = "transform .15s ease, background .2s ease";
+        t.style.transform = "rotateX(0deg)";
+        if(res === "correct"){ t.style.background = getComputedStyle(document.documentElement).getPropertyValue('--green'); t.style.color="#fff"; }
+        else if(res === "present"){ t.style.background = getComputedStyle(document.documentElement).getPropertyValue('--yellow'); t.style.color="#fff"; }
+        else { t.style.background = getComputedStyle(document.documentElement).getPropertyValue('--gray'); t.style.color="#fff"; }
+      }, c*180);
+    })(tile, result[c]);
+  }
+
+  // Check win/loss
+  setTimeout(()=>{
+    if(result.every(r=>r==="correct")){
+      finishGame(true);
+    } else {
+      row++;
+      col=0;
+      if(row >= MAX_TRIES){
+        finishGame(false);
+      }
+    }
+  }, WORD_LENGTH*180 + 150);
+}
+
+function finishGame(win){
+  gameOver = true;
+  setTimeout(()=>{
+    if(win){
+      alert("Գերազանց! Դուք հաղթեցիք! (You win!)");
+    } else {
+      alert("Խնդրում, հաջորդ անգամ. Սխալ. Պատասխանն է ՝ " + answer.toUpperCase());
+    }
+    // If running inside Telegram Web App, optionally send result to bot:
+    try{
+      if(window.Telegram && Telegram.WebApp){
+        const payload = { type: "taraxagh_result", answer, win, tries: row+ (win?0:0) };
+        // Send concise data to bot (bot must accept and handle received data)
+        Telegram.WebApp.sendData(JSON.stringify(payload));
+      }
+    }catch(e){}
+  }, 300);
+}
+
+// --- Buttons ---
+document.getElementById("enterBtn").addEventListener("click", onEnter);
+document.getElementById("delBtn").addEventListener("click", onDelete);
+
+// initial small animation
+(function animateIntro(){
+  const first = document.getElementById("tile-0-0");
+  if(first) first.animate([{transform:"scale(.9)"},{transform:"scale(1)"}],{duration:400,fill:"forwards"});
+})();
+
+</script>
+</body>
+</html>
